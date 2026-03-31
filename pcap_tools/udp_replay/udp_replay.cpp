@@ -111,10 +111,37 @@ int main(int argc, char *argv[]) {
   int broadcast = 1;
   bool need_stop = false;
   bool send_to_mdc = false;
+  bool has_override_ip = false;
+  in_addr override_ip_addr{};
   std::string inputPcapFileName;
 
+  // NOTE: getopt() cannot parse "-ip <addr>" (it conflicts with "-i").
+  // To keep existing option parsing intact, strip "-ip <addr>" manually first.
+  std::vector<char *> filtered_argv;
+  filtered_argv.reserve(static_cast<size_t>(argc));
+  filtered_argv.push_back(argv[0]);
+  for (int ai = 1; ai < argc; ai++) {
+    if (strcmp(argv[ai], "-ip") == 0) {
+      if (ai + 1 >= argc) {
+        std::cerr << "option -ip requires an IPv4 address argument" << std::endl;
+        return 1;
+      }
+      if (inet_pton(AF_INET, argv[ai + 1], &override_ip_addr) != 1) {
+        std::cerr << "invalid IPv4 address for -ip: " << argv[ai + 1] << std::endl;
+        return 1;
+      }
+      has_override_ip = true;
+      ai++;  // skip ip string
+      continue;
+    }
+    filtered_argv.push_back(argv[ai]);
+  }
+  int filtered_argc = static_cast<int>(filtered_argv.size());
+  char **filtered_argv_data = filtered_argv.data();
+
   int opt;
-  while ((opt = getopt(argc, argv, "i:bls:c:r:t:m::")) != -1) {
+  optind = 1;
+  while ((opt = getopt(filtered_argc, filtered_argv_data, "i:bls:c:r:t:m::")) != -1) {
     switch (opt) {
       case 'i':ifindex = if_nametoindex(optarg);
         if (ifindex == 0) {
@@ -157,7 +184,7 @@ int main(int argc, char *argv[]) {
     }
   }
 
-  if (optind >= argc) {
+  if (optind >= filtered_argc) {
     usage:
     std::cerr
         << "usage: udpreplay [-i iface] [-l] [-s speed] [-c millisec] [-r "
@@ -165,6 +192,7 @@ int main(int argc, char *argv[]) {
            "pcap\n"
            "\n"
            "  -i iface    interface to send packets through\n"
+           "  -ip ipv4    override destination IPv4 (replaces multicast/broadcast dst IPs)\n"
            "  -l          enable loopback\n"
            "  -c millisec constant milliseconds between packets\n"
            "  -r repeat   number of times to loop data (-1 for infinite loop)\n"
@@ -220,7 +248,11 @@ int main(int argc, char *argv[]) {
   }
   SetupTerminal();
 
-  inputPcapFileName = argv[optind];
+  // optind is for filtered argv, so use filtered_argv_data here too
+  if (optind >= filtered_argc) {
+    goto usage;
+  }
+  inputPcapFileName = filtered_argv_data[optind];
 
   pcpp::RawPacket rawPacket;
 
@@ -351,7 +383,7 @@ int main(int argc, char *argv[]) {
       memset(&addr, 0, sizeof(addr));
       addr.sin_family = AF_INET;
       addr.sin_port = htons(result->getLayerOfType<pcpp::UdpLayer>()->getDstPort());
-      addr.sin_addr.s_addr = inet_addr("127.0.0.1");
+      addr.sin_addr.s_addr = has_override_ip ? override_ip_addr.s_addr : inet_addr("127.0.0.1");
 
       // if ((ntohs(addr.sin_port) == 32245) || (ntohs(addr.sin_port) == 32246) || (ntohs(addr.sin_port) == 32247) || (ntohs(addr.sin_port) == 32248)) {
       //     std::cout << ntohs(addr.sin_port) << "   " << addr.sin_port << "   " << ip4Packet->getLayerOfType<pcpp::UdpLayer>()->getDstPort() << std::endl;
@@ -387,7 +419,7 @@ int main(int argc, char *argv[]) {
         memset(&mdc_addr, 0, sizeof(mdc_addr));
         mdc_addr.sin_family = AF_INET;
         mdc_addr.sin_port = htons(result->getLayerOfType<pcpp::UdpLayer>()->getDstPort());
-        mdc_addr.sin_addr.s_addr = inet_addr("224.0.1.200");
+        mdc_addr.sin_addr.s_addr = has_override_ip ? override_ip_addr.s_addr : inet_addr("224.0.1.200");
         auto mdc_n = sendto(fd, payload_layer->getData(), payload_layer->getDataLen(), 0, \
                                 reinterpret_cast<sockaddr *>(&mdc_addr), sizeof(mdc_addr));
         if (mdc_n != payload_layer->getDataLen()) {
