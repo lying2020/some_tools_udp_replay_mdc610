@@ -1,0 +1,9 @@
+#! /bin/bash
+
+SDK=/usr/local/mdc_sdk_llvm/dp_gea
+COMPILER=${SDK}/mdc_cross_compiler
+
+export SYSROOT=${SDK}/mdc_cross_compiler/sysroot
+export PATH=${COMPILER}/bin:$PATH
+
+/usr/local/mdc_sdk_llvm/dp_gea/mdc_cross_compiler/sysroot/usr/local/lib
